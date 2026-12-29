@@ -4,7 +4,11 @@ namespace App\Http\Controllers\Sistema;
 
 use App\Http\Controllers\Controller;
 use App\Models\Entradas;
+use App\Models\HistorialEntradas;
+use App\Models\HistorialSalidas;
+use App\Models\HistorialTransferido;
 use App\Models\TipoProyecto;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 
@@ -26,7 +30,15 @@ class TipoProyectoController extends Controller
             $lista = TipoProyecto::where('transferido', 0)->orderBy('nombre', 'ASC')->get();
         }
 
-        return view('backend.admin.tipoproyecto.tablatipoproyecto', compact('lista'));
+        // proyectos sin nada registrado: muestran el botón Borrar
+        $borrables = TipoProyecto::sinRegistros()->pluck('id')->flip();
+
+        // totales para los botones del filtro
+        $cerrados = TipoProyecto::where('transferido', 1)->count();
+        $todos = TipoProyecto::count();
+        $conteo = ['vigente' => $todos - $cerrados, 'cerrado' => $cerrados, 'todos' => $todos];
+
+        return view('backend.admin.tipoproyecto.tablatipoproyecto', compact('lista', 'conteo', 'borrables'));
     }
 
     public function nuevoProyecto(Request $request){
@@ -50,6 +62,28 @@ class TipoProyectoController extends Controller
         }
     }
 
+    /** 1: borrado, 2: no existe, 3: tiene registros */
+    public function borrarProyecto(Request $request)
+    {
+        $proyecto = TipoProyecto::find($request->input('id'));
+
+        if (!$proyecto) {
+            return ['success' => 2];
+        }
+
+        try {
+            // La condición va en el mismo DELETE, y las llaves foráneas cubren un registro simultáneo
+            $borrados = TipoProyecto::whereKey($proyecto->id)->sinRegistros()->delete();
+        } catch (QueryException $e) {
+            if ($e->getCode() !== '23000') {
+                throw $e;
+            }
+            $borrados = 0;
+        }
+
+        return ['success' => $borrados ? 1 : 3];
+    }
+
     public function informacionProyecto(Request $request)
     {
         $regla = array(
@@ -68,12 +102,9 @@ class TipoProyectoController extends Controller
             return ['success' => 2];
         }
 
-        $tieneEntradas = Entradas::where('id_tipoproyecto', $proyecto->id)->exists();
-
         return [
-            'success'        => 1,
-            'info'           => $proyecto,
-            'tiene_entradas' => $tieneEntradas,
+            'success' => 1,
+            'info'    => $proyecto,
         ];
     }
 
@@ -94,12 +125,6 @@ class TipoProyectoController extends Controller
 
         if (!$proyecto) {
             return ['success' => 2];
-        }
-
-        $tieneEntradas = Entradas::where('id_tipoproyecto', $proyecto->id)->exists();
-
-        if ($tieneEntradas) {
-            return ['success' => 3];
         }
 
         $proyecto->update([
